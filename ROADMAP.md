@@ -15,6 +15,12 @@ time available. Addability checked against the *live* MPC STAC API
 reading the code -- see the "Not GEE" line below in Phase 3, which turned
 out to be too optimistic about NAIP for exactly this reason.
 
+**Done** — all four target sources are implemented, live-verified, and
+documented: each has a `docs/examples.md` walkthrough (AOI construction,
+config, run, output verification) alongside the implementation and
+test-suite work logged below. Next up: the remaining Phase 1 items,
+then Phase 2.
+
 - [x] **Sentinel-2** (`mpc_sentinel2`) — **confirmed working end-to-end**
       against live data (Phoenix, AZ AOI, June 2023): 40 items found,
       composite built, chip clipped correctly (3 bands, uint16, 98%
@@ -69,7 +75,11 @@ out to be too optimistic about NAIP for exactly this reason.
       live against Phoenix, AZ: searched 2010–2023, correctly picked 4
       tiles from the 2023 flight, built and cached a composite, cache-hit
       via `find_local_tiles`, clipped a valid 4-band uint8 chip (97.9%
-      non-zero).
+      non-zero). Docs: added a NAIP tab to `docs/examples.md` (point-based
+      AOI, buffered far smaller than Planet's given NAIP's much finer
+      resolution; covers the latest-flight-wins window, the
+      `catalog.naip_year` pin, and the `png_scale_divisor` caveat for
+      `uint8` output).
 
 ## Phase 1 — Foundations (unlocks everything else safely)
 
