@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-docs = ["sphinx>=7.0", "furo", "myst-parser", "sphinxcontrib-mermaid"]
+docs = ["sphinx>=7.0", "furo", "myst-parser", "sphinxcontrib-mermaid", "sphinx-design"]
 test = ["pytest>=7", "pytest-cov>=4", "responses>=0.23"]
 
 [project.scripts]

@@ -23,6 +23,7 @@ extensions = [
     "sphinx.ext.intersphinx",
     "myst_parser",  # write pages in Markdown instead of reStructuredText
     "sphinxcontrib.mermaid",  # ```{mermaid} diagrams, rendered client-side
+    "sphinx_design",  # {tab-set}/{tab-item} directives, used on the Examples page
 ]
 
 myst_enable_extensions = [

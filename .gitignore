@@ -6,6 +6,7 @@ geoetl.log
 *data*
 *examples*
 examples/
+!docs/examples.md
 *job*
 archive
 *__pycache__*
