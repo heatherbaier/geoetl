@@ -19,6 +19,19 @@ app = typer.Typer(help="GeoETL command-line interface")
 _ENV_VAR_RE = re.compile(r"\$\{(\w+)\}")
 
 
+@app.callback()
+def main():
+    """GeoETL command-line interface.
+
+    A Typer app with exactly one command and no callback silently
+    collapses into single-command mode, dropping the subcommand name
+    (so `geoetl run --config ...` breaks with "unexpected extra
+    argument(s) (run)" -- only bare `geoetl --config ...` works). This
+    callback exists purely to opt out of that collapse and keep `run`
+    required, matching every documented usage (README, docs/*.md).
+    """
+
+
 def _expand_env_vars(value):
     """Recursively replace ${VAR} placeholders with os.environ values.
 
