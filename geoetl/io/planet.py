@@ -3,7 +3,6 @@ import geopandas as gpd
 import requests
 import rioxarray as riox
 from rioxarray.merge import merge_arrays
-import urllib.request
 
 from geoetl.io.base import ImagerySource
 
@@ -124,7 +123,16 @@ class PlanetBasemapSource(ImagerySource):
 
             if not os.path.isfile(filename):
                 try:
-                    urllib.request.urlretrieve(link, filename)
+                    # Quad download links require the same auth as the rest
+                    # of the API (confirmed live: anonymous -> 401, Basic
+                    # auth -> 200) -- urllib.request.urlretrieve, used here
+                    # previously, sends no Authorization header, so this
+                    # always failed. self.session already carries Basic auth.
+                    with self.session.get(link, stream=True) as r:
+                        r.raise_for_status()
+                        with open(filename, "wb") as f:
+                            for chunk in r.iter_content(chunk_size=1 << 20):
+                                f.write(chunk)
                     print(f"✅ Downloaded {quad_id}")
                 except Exception as e:
                     print(f"⚠️ Failed to download {quad_id}: {e}")
