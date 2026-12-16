@@ -4,6 +4,50 @@ Working plan for geoetl's development, phased so each step is safe to
 build on top of rather than racing ahead on untested ground. Check items
 off as they land; add new ones as they come up.
 
+## Current priority — more working sources before the review deadline
+
+Pulled forward ahead of Phase 1's remaining items and Phase 2 (paused,
+not abandoned — see its expanded plan below) because of a hard deadline:
+a few weeks to have enough sources working for this year's review.
+Target: Sentinel-2, Landsat, Planet Basemaps, and NAIP if feasible in the
+time available. Addability checked against the *live* MPC STAC API
+(https://planetarycomputer.microsoft.com/api/stac/v1), not assumed from
+reading the code -- see the "Not GEE" line below in Phase 3, which turned
+out to be too optimistic about NAIP for exactly this reason.
+
+- [ ] **Sentinel-2** (`mpc_sentinel2`) — code already matches the live API
+      (confirmed: `sentinel-2-l2a` collection, `B04`/`B03`/`B02`/`SCL`
+      assets all present as `mpc.py`'s `SENSOR_CONFIGS` expects). Never
+      actually run end-to-end against real data, though (only mocked/unit
+      tests exist — `_mask_and_scale_s2` and the median-composite assembly
+      have zero coverage, per `TESTING_PLAN.md`). **Addable: yes, lowest
+      risk — needs a live smoke test, not new code.**
+- [ ] **Landsat** (`mpc_landsat8`/`mpc_landsat5`) — same story: confirmed
+      `landsat-c2-l2` collection still has `blue`/`green`/`red`/`nir08`/
+      `swir16`/`swir22`/`coastal`/`qa_pixel` assets matching
+      `SENSOR_CONFIGS`. **Addable: yes, same caveat — live smoke test,
+      not new code.**
+- [ ] **Planet Basemaps** (`planet`) — already implemented
+      (`PlanetBasemapSource`), and you've used Planet's API with your own
+      key successfully before. **Addable: yes, already working** — lowest
+      risk of the four, mainly a matter of confirming the current key/
+      mosaic name still resolves.
+- [ ] **NAIP** — collection confirmed to exist on MPC (`naip`, CONUS +
+      HI/PR/VI, 2010–2025). **Does not fit the existing
+      `SENSOR_CONFIGS`/`MPCSource` architecture as cheaply as assumed**
+      (correcting the Phase 3 note below): NAIP items expose a single
+      multi-band `image` asset (4-band RGBIR COG) rather than one STAC
+      asset per band like Sentinel-2/Landsat, have no `eo:cloud_cover`
+      property or mask band (aerial imagery, no clouds to mask), and are
+      much higher resolution (as fine as 60cm vs. 10-30m). The
+      per-band-asset-list + cloud-mask-then-median-composite path in
+      `MPCSource._build_composite` doesn't apply as-is. **Addable: yes,
+      but needs real new code** — a distinct compositing path (search +
+      mosaic/merge of whatever NAIP tiles intersect the AOI and time
+      window, no masking step) rather than a new `SENSOR_CONFIGS` entry
+      plugging into the existing one. Scoped as its own task, not a
+      drive-by addition.
+
 ## Phase 1 — Foundations (unlocks everything else safely)
 
 Building providers/formats on a zero-test codebase means every addition
@@ -36,14 +80,63 @@ to execute quickly.
 
 ## Phase 2 — Architecture upgrades everything else builds on
 
+**Paused** (not abandoned) in favor of the sources push above, given the
+review deadline. Picking back up once that's done.
+
 - [ ] **STAC-aware output** (#4) — the "Load" completion already scoped.
       Worth sequencing before temporal stacking and coordinate formats
       because it actually subsumes #8: a STAC Item always carries both
       full geometry and bbox as standard fields, so "different spatial
       output formats" is mostly solved for free once chips are STAC Items
-      instead of flat JSON sidecars. A thin example showing a
-      geoetl-built catalog loading directly into a TorchGeo dataset would
-      be the concrete proof-of-interop.
+      instead of flat JSON sidecars. Detailed plan, to revisit before
+      starting:
+      1. Add `pystac` as an explicit direct dependency (already pulled in
+         transitively via `pystac-client`/`odc-stac`, but we'd be
+         constructing STAC objects directly now, not just consuming them).
+      2. New module `geoetl/stac.py`: builds one `pystac.Item` per AOI per
+         time-step (matches today's one-chip-per-timestep layout) and a
+         `pystac.Collection` per `dataset_name`, under a root
+         `pystac.Catalog`.
+      3. Geometry fidelity: today `coords.json` only stores the AOI's
+         *centroid* (`pipeline.py`'s `row.geometry.centroid.x/y`). STAC
+         Items need the real AOI geometry + bbox, so `row.geometry` has
+         to be threaded through to wherever the Item gets built.
+      4. Item content: geometry/bbox = the real AOI geometry; properties =
+         `label`, `aoi_id`, `datetime` (or `start_datetime`/
+         `end_datetime` for a composite window), sensor name, band list,
+         cloud_cover_max, composite method, plus the `proj:epsg`
+         extension for CRS; assets = the chip file itself, correct media
+         type, `role: data`.
+      5. **Open decision — checkpointing/write strategy**: `catalog.
+         normalize_and_save()` re-serializes the whole tree every call —
+         fine at today's `checkpoint_every` cadence for small runs,
+         possibly slow at "AOI sets spanning a full state or country"
+         scale. Alternative: append each Item as one line to a plain
+         NDJSON file during the run, finalize into a real `pystac.
+         Catalog` at the end. Decide before implementing.
+      6. Resumability: a chip already on disk from an interrupted run must
+         still get reconciled into the catalog on resume if the catalog
+         write itself didn't make it to disk before the crash.
+      7. **Open decision — backward compatibility**: keep the existing
+         `_ys.json`/`_coords.json`/`aoi_mapping.json` sidecars always-on
+         alongside STAC output, make STAC opt-in via a new `output.stac:
+         true` flag, or replace the sidecars outright? Leaning opt-in
+         flag first, but changes the config surface, so decide together.
+      8. Extend `geoetl/config.py` for whatever new `output.stac*` keys
+         land.
+      9. Tests: Item/Collection shape correctness, the resumability case
+         above, a round-trip check (`pystac.Catalog` reads back what we
+         wrote, `.validate()` passes).
+      10. Docs: a new "STAC output" how-to page; update
+          `docs/concepts.md`'s Load-stage diagram and Output-formats
+          section.
+      11. Proof-of-interop example, rescoped after checking: TorchGeo has
+          no merged, built-in STAC loader as of this writing (PR #3670
+          proposes one reading a STAC-GeoParquet index, not a live
+          catalog — still open). Realistic version: a short script
+          showing `pystac` reading our catalog, pulling asset hrefs per
+          band, feeding them into a custom `torchgeo.datasets.
+          RasterDataset` subclass. Revisit if #3670 merges.
 - [ ] **Parallelization** (#3) — do this once the provider/format surface
       is stabilized, and designed around what we learned this session:
       naive `multiprocessing.map` over AOIs would reintroduce the exact
