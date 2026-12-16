@@ -123,7 +123,7 @@ def _validate_catalog(cfg):
             f"'catalog.sensor' must be one of {list(KNOWN_SENSORS)}, got {sensor!r}"
         )
 
-    if sensor_lower.startswith("mpc_"):
+    if sensor_lower.startswith("mpc_") and sensor_lower != "mpc_naip":
         bands = cfg.get("catalog", {}).get("bands")
         # Deliberately stricter than MPCSource's own constructor check: an
         # empty list there is silently ignored (mpc.py's `if bands:` guard
@@ -134,6 +134,13 @@ def _validate_catalog(cfg):
         if bands is not None and (not isinstance(bands, list) or len(bands) == 0):
             raise ConfigError(
                 f"'catalog.bands' must be a non-empty list when set, got {bands!r}"
+            )
+
+    if sensor_lower == "mpc_naip":
+        naip_year = cfg.get("catalog", {}).get("naip_year")
+        if naip_year is not None and (isinstance(naip_year, bool) or not isinstance(naip_year, int)):
+            raise ConfigError(
+                f"'catalog.naip_year' must be an integer year when set, got {naip_year!r}"
             )
 
     return sensor_lower

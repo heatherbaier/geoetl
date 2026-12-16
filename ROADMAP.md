@@ -44,63 +44,32 @@ out to be too optimistic about NAIP for exactly this reason.
       by `pipeline.py`) benefits too. Verified: downloaded a real quad
       from `global_monthly_2023_06_mosaic`, cache-hit via
       `find_local_tiles`, clipped a valid 4-band uint8 chip.
-- [ ] **NAIP** — collection confirmed to exist on MPC (`naip`, CONUS +
-      HI/PR/VI, 2010–2025). Doesn't fit the existing
-      `SENSOR_CONFIGS`/`MPCSource._build_composite` architecture
-      (per-band-asset-list + cloud-mask-then-median-composite) -- NAIP
-      items expose a single multi-band `image` asset (4-band RGBIR COG),
-      have no `eo:cloud_cover` property or mask band (aerial imagery, no
-      clouds), and -- confirmed live, searching one point across
-      2010–2023 -- a date window wide enough to be useful almost always
-      spans multiple acquisition cycles with *different native
-      resolutions* (1.0m in 2015/2017, 0.6m in 2019/2021, 0.3m in 2023 at
-      the same spot), not one consistent grid like Sentinel-2/Landsat.
-      Scoped as its own task. Plan:
-      1. New standalone `NAIPSource(ImagerySource)` in `geoetl/io/naip.py`
-         -- not a subclass of `MPCSource`, since the composite-building
-         logic differs too much to cleanly override (no masking, no
-         per-pixel time-median, a single asset not a band list). Reuses
-         the same STAC-client bootstrap (`pystac_client.Client.open` +
-         `pc.sign_inplace`) and mirrors `MPCSource`'s *contract* closely
-         though: a deterministic per-AOI cached composite file in
-         `quads_dir`, found via `find_local_tiles`/`has_all_tiles`
-         (inherited from `ImagerySource`, CRS-fix already in place),
-         built via `download_tiles_for_geometry`, clipped via
-         `clip_to_geometry` -- same shape callers already expect.
-      2. **Decided -- multi-year handling**: confirmed live that a
-         realistic date window returns several distinct acquisition
-         years for the same location, each at its own resolution/UTM
-         zone. Pick the *single most recent* acquisition (by
-         `naip:year`/`datetime`) whose tiles cover the AOI, merge only
-         that flight's tiles (guaranteed same resolution/CRS within one
-         flight), and clip -- never blend pixels across different
-         years/resolutions. An explicit `catalog.naip_year` override will
-         pin a specific flight instead of "latest" for reproducibility.
-      3. Output: uint8, 4 bands (R/G/B/NIR), passthrough DN -- no
-         reflectance scale factor, no masking. At whatever the selected
-         flight's native resolution is (no forced resampling by default).
-         Caveat to document: geoetl's PNG export caps at 4 bands
-         (R/G/B/alpha), so a NAIP PNG's 4th (NIR) band will render as
-         alpha/transparency in a naive viewer -- fine for model-training
-         consumption, worth a doc callout, not a code problem.
-      4. Config surface: new sensor string `mpc_naip`. No
-         `cloud_cover_max`/`bands`/`mask_clouds` (none apply); still uses
-         `start_date`/`end_date` (or `year`/`month`) for the search
-         window. `config.py`'s `mpc_*` bands-list check needs to either
-         skip `mpc_naip` or explicitly reject `catalog.bands` for it with
-         a clear error, since NAIP has no per-band asset list to override.
-      5. Carry over the existing safety net: `AOITooLargeError` +
-         chunked `stac_load`-style loading, same as `MPCSource`. NAIP's
-         much finer resolution (down to 0.3m) makes the same-AOI pixel
-         count 100-2500x Sentinel-2/Landsat's -- the size cap matters
-         more here, not less, and the current `max_composite_mb` default
-         is worth revisiting once real chip sizes are measured.
-      6. Tests: mocked STAC response with a single multi-band `image`
-         asset (not a band list) and multiple fake acquisition
-         years/resolutions at one location, to exercise the "pick latest,
-         don't blend years" logic directly -- then a live smoke test
-         against the real API once implemented, same as Sentinel-2/
-         Landsat/Planet this session.
+- [x] **NAIP** — standalone `NAIPSource(ImagerySource)` in
+      `geoetl/io/naip.py` (new sensor string `mpc_naip`), deliberately not
+      a subclass of `MPCSource`: NAIP items expose a single multi-band
+      `image` asset (4-band RGBIR COG) with no `eo:cloud_cover`/mask band,
+      so there's no masking or per-pixel time-median to share — it mirrors
+      `MPCSource`'s cached-composite *contract* instead
+      (`find_local_tiles`/`download_tiles_for_geometry`/
+      `clip_to_geometry`, same `AOITooLargeError` safety cap, lower
+      default `max_composite_mb` given NAIP's much finer resolution).
+      Multi-year handling: a realistic date window spans several
+      acquisition cycles at different native resolutions/UTM zones at the
+      same spot (confirmed live: 1.0m in 2015/2017, 0.6m in 2019/2021,
+      0.3m in 2023) — `_select_flight` picks the single most recent
+      flight (by `naip:year`) and merges only its tiles, never blending
+      years/resolutions; an explicit `catalog.naip_year` pins a specific
+      flight for reproducibility. Output: uint8, 4 bands (R/G/B/NIR),
+      passthrough DN, native resolution, no masking/scaling.
+      Found and fixed live: `pystac_client` migrates newer NAIP items'
+      `proj:epsg` (int) property to `proj:code` (e.g. `"EPSG:26912"`) and
+      drops the old key entirely — MPC's raw JSON (and older items) still
+      use `proj:epsg`, so a real search over a wide date window returned a
+      mix of both. `_item_crs` now checks both property names. Verified
+      live against Phoenix, AZ: searched 2010–2023, correctly picked 4
+      tiles from the 2023 flight, built and cached a composite, cache-hit
+      via `find_local_tiles`, clipped a valid 4-band uint8 chip (97.9%
+      non-zero).
 
 ## Phase 1 — Foundations (unlocks everything else safely)
 

@@ -178,12 +178,50 @@ def test_unknown_sensor_is_rejected(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "sensor", ["planet", "mpc_sentinel2", "mpc_landsat8", "mpc_landsat5", "MPC_SENTINEL2"]
+    "sensor", ["planet", "mpc_sentinel2", "mpc_landsat8", "mpc_landsat5", "mpc_naip", "MPC_SENTINEL2"]
 )
 def test_every_known_sensor_is_accepted_case_insensitively(tmp_path, sensor):
     cfg = minimal_valid_cfg(tmp_path, sensor=sensor)
     if sensor.lower() == "planet":
         cfg["auth"] = {"api_key": "a-real-key"}
+    validate_config(cfg)
+
+
+def test_naip_year_must_be_an_integer(tmp_path):
+    cfg = minimal_valid_cfg(tmp_path, sensor="mpc_naip")
+    cfg["catalog"]["naip_year"] = "2021"
+    with pytest.raises(ConfigError, match="catalog.naip_year"):
+        validate_config(cfg)
+
+
+def test_naip_year_rejects_a_bool(tmp_path):
+    # isinstance(True, int) is True in Python -- a bool slipping through
+    # would silently become naip_year=1, same class of gotcha already
+    # guarded against for output.checkpoint_every.
+    cfg = minimal_valid_cfg(tmp_path, sensor="mpc_naip")
+    cfg["catalog"]["naip_year"] = True
+    with pytest.raises(ConfigError, match="catalog.naip_year"):
+        validate_config(cfg)
+
+
+def test_a_real_naip_year_is_accepted(tmp_path):
+    cfg = minimal_valid_cfg(tmp_path, sensor="mpc_naip")
+    cfg["catalog"]["naip_year"] = 2021
+    validate_config(cfg)
+
+
+def test_naip_does_not_require_a_naip_year(tmp_path):
+    cfg = minimal_valid_cfg(tmp_path, sensor="mpc_naip")
+    validate_config(cfg)  # no naip_year at all -- "latest flight" is the default
+
+
+def test_bands_override_is_not_checked_for_naip(tmp_path):
+    # NAIP has no per-band asset list (a single multi-band `image` asset),
+    # so the mpc_* bands-list check must not apply to it -- setting bands
+    # here is meaningless but shouldn't be validate_config's problem to
+    # catch (NAIPSource simply never reads catalog.bands).
+    cfg = minimal_valid_cfg(tmp_path, sensor="mpc_naip")
+    cfg["catalog"]["bands"] = []
     validate_config(cfg)
 
 

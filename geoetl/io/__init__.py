@@ -39,10 +39,11 @@ import os
 from .planet import PlanetBasemapSource
 # from .gee import GEESource
 from .mpc import MPCSource
+from .naip import NAIPSource
 
 # The sensors get_source actually dispatches on -- geoetl/config.py's
 # validate_config imports this so the two can't drift apart.
-KNOWN_SENSORS = ("planet", "mpc_sentinel2", "mpc_landsat8", "mpc_landsat5")
+KNOWN_SENSORS = ("planet", "mpc_sentinel2", "mpc_landsat8", "mpc_landsat5", "mpc_naip")
 
 
 def get_source(sensor, cfg=None):
@@ -115,6 +116,28 @@ def get_source(sensor, cfg=None):
             png_scale_mode=png_scale_mode,
             png_scale_calibration_path=png_scale_calibration_path,
             bands=bands,
+        )
+
+    elif sensor_lower == "mpc_naip":
+        out_root = cfg["output"]["root"]
+        year = cfg.get("catalog", {}).get("year", 2020)
+        start_date = cfg.get("catalog", {}).get("start_date", None)
+        end_date = cfg.get("catalog", {}).get("end_date", None)
+        naip_year = cfg.get("catalog", {}).get("naip_year", None)
+        api_key = cfg.get("auth", {}).get("mpc_api_key", None)
+        max_composite_mb = cfg.get("catalog", {}).get("max_composite_mb", 2000)
+        return NAIPSource(
+            out_root=out_root,
+            year=year,
+            start_date=start_date,
+            end_date=end_date,
+            naip_year=naip_year,
+            api_key=api_key,
+            max_composite_mb=max_composite_mb,
+            output_format=output_format,
+            png_scale_divisor=png_scale_divisor,
+            png_scale_mode=png_scale_mode,
+            png_scale_calibration_path=png_scale_calibration_path,
         )
 
     else:
