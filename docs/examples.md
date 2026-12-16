@@ -1,39 +1,22 @@
 # Examples
 
 Four end-to-end walkthroughs, one per source geoetl supports today:
-Sentinel-2 and Landsat (both via Microsoft Planetary Computer) against
-Census-tract AOIs with ACS data joined on, Planet Basemaps against
-point-based AOIs (site locations buffered to small polygons), and NAIP
-(also via Microsoft Planetary Computer) against the same point-based
-style of AOI, buffered much smaller given NAIP's far finer resolution.
-Each one covers the same four steps: build the AOI, write the config,
-run it, and verify the output.
+Sentinel-2 and Landsat (both via Microsoft Planetary Computer), Planet
+Basemaps, and NAIP (also via Microsoft Planetary Computer). All four
+share one small AOI file, built once below, so switching sources is
+just a config change — not a new AOI pipeline each time. Each
+walkthrough then covers the same three steps on top of it: write the
+config, run it, and verify the output.
 
-A tip that applies to all four: don't point a first run at your whole
-AOI set. Subset to a handful of rows, confirm the config and output look
-right, then scale up:
+## Build the example AOI
 
-```python
-import geopandas as gpd
-
-gdf = gpd.read_file("aois.shp")
-gdf.head(5).to_file("aois_trial.shp")
-```
-
-Point `aoi.path` at the trial file for your first run, then swap back to
-the full one once you've checked the output below.
-
-::::{tab-set}
-
-:::{tab-item} Sentinel-2
-
-**The AOI: ACS-joined Census tracts**
-
-Sentinel-2 composites are a natural fit for tract-level socioeconomic
-modeling, so this example's AOI is a Census tract shapefile with an ACS
-(American Community Survey) estimate joined on as the training label —
-median household income (`B19013_001E` in ACS 5-year detailed tables),
-though any numeric or categorical ACS variable works the same way.
+The shared AOI is a Census tract shapefile for Maricopa County, AZ,
+with an ACS (American Community Survey) estimate joined on as a
+training label — median household income (`B19013_001E` in ACS 5-year
+detailed tables), though any numeric or categorical ACS variable works
+the same way — subset down to about 10 tracts, so every example below
+runs in a minute or two rather than however long it'd take to pull
+imagery for a whole county.
 
 1. Download tract boundaries for your area of interest from the Census
    Bureau's [TIGER/Line](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html)
@@ -41,7 +24,8 @@ though any numeric or categorical ACS variable works the same way.
 2. Get the ACS estimate you want, keyed by the same `GEOID` — either via
    [data.census.gov](https://data.census.gov/)'s table downloads, or the
    Census API directly.
-3. Join the two on `GEOID` and save as a single shapefile:
+3. Join the two on `GEOID`, subset to a handful of tracts, and save as a
+   single shapefile:
 
 ```python
 import geopandas as gpd
@@ -51,8 +35,19 @@ tracts = gpd.read_file("tl_2023_04_tract.shp")       # Maricopa County, AZ tract
 acs = pd.read_csv("acs_income_by_tract.csv", dtype={"GEOID": str})
 
 tracts = tracts.merge(acs[["GEOID", "median_income"]], on="GEOID", how="inner")
+tracts = tracts.head(10)                              # ~10 tracts is plenty for these examples
 tracts.to_file("maricopa_tracts_income.shp")
 ```
+
+Every example below points `aoi.path` at this one file. The same
+subset-before-you-scale-up idea applies to your own real AOI set:
+confirm the config and output look right against a handful of rows
+first (exactly what this file already is), then point `aoi.path` back
+at the full one once you've checked the output below.
+
+::::{tab-set}
+
+:::{tab-item} Sentinel-2
 
 **The config**
 
@@ -137,17 +132,6 @@ the window, worth widening `start_date`/`end_date` or raising
 
 :::{tab-item} Landsat
 
-**The AOI**
-
-Reuse the same ACS-joined tract shapefile from the Sentinel-2 example —
-the point here is that switching sources is a config change, not a new
-AOI pipeline:
-
-```yaml
-aoi:
-  path: maricopa_tracts_income.shp
-```
-
 **The config**
 
 ```yaml
@@ -214,29 +198,11 @@ print(chip.shape, chip.dtype, float(chip.min()), float(chip.max()))
 
 :::{tab-item} Planet Basemaps
 
-**The AOI: point-based**
-
-Planet Basemaps suits point-style AOIs well — site locations rather than
-administrative boundaries. `clip_to_geometry` needs an areal geometry to
-clip to, though, so points need a small buffer first:
-
-```python
-import geopandas as gpd
-
-sites = gpd.read_file("sites.shp")            # point geometries, WGS84, with a site_id column
-
-# Buffer in a metric CRS, then reproject back to WGS84 for geoetl.
-buffered = sites.to_crs("EPSG:3857")
-buffered["geometry"] = buffered.buffer(500)    # 500m radius around each site
-buffered = buffered.to_crs("EPSG:4326")
-buffered.to_file("sites_buffered.shp")
-```
-
 **The config**
 
 ```yaml
 aoi:
-  path: sites_buffered.shp
+  path: maricopa_tracts_income.shp
 
 catalog:
   sensor: planet
@@ -249,9 +215,9 @@ output:
   root: ./output/planet_example
 
 params:
-  uid_column: site_id
-  label_column: null
-  dataset_name: sites_planet
+  uid_column: GEOID
+  label_column: median_income
+  dataset_name: maricopa_tracts_planet
 ```
 
 Planet-specific pieces:
@@ -264,12 +230,19 @@ Planet-specific pieces:
 - `auth.api_key: ${PLANET_API_KEY}` — geoetl expands `${VAR}` from the
   environment at load time, so the key itself never needs to live in the
   config file. See {doc}`installation` for setting it.
-- `params.label_column: null` is fine when you don't have a label yet —
-  the key must be present, but its value can be `None`.
+- `params.label_column` doesn't have to point at a real column — `null`
+  is fine when you don't have a label yet (the key must be present, but
+  its value can be `None`); this example happens to have one already
+  joined on, so it uses it.
 - Output here is 4-band (RGB + alpha) `uint8` Web Mercator imagery —
   Planet's basemaps are already visually composited, not raw
   reflectance, so there's no band-selection or cloud-masking config
   (unlike the MPC sources above).
+- This example uses the same tract polygons as Sentinel-2/Landsat, but
+  Planet Basemaps works just as well against point-style AOIs — site
+  locations rather than administrative boundaries. See the NAIP tab's
+  point-buffering variant below; the same `buffer()` pattern applies to
+  any source, not just NAIP.
 
 **Run it**
 
@@ -281,20 +254,19 @@ geoetl run --config planet_example.yml
 
 ```
 ./output/planet_example/
-  chips/<site_id>.tif                   # one 4-band GeoTIFF per site
+  chips/<GEOID>.tif                     # one 4-band GeoTIFF per tract
   quads/                                # cached Planet quads, reused across runs
   aoi_mapping.json
-  sites_planet_coords.json
+  maricopa_tracts_planet_ys.json
+  maricopa_tracts_planet_coords.json
 ```
-
-(No `_ys.json` label file here, since `label_column` was `null`.)
 
 ```python
 import rioxarray as riox
 import matplotlib.pyplot as plt
 import numpy as np
 
-chip = riox.open_rasterio("./output/planet_example/chips/site_0001.tif")
+chip = riox.open_rasterio("./output/planet_example/chips/04013010101.tif")
 print(chip.shape, chip.dtype, int(chip.min()), int(chip.max()))
 
 rgb = np.moveaxis(chip.values[:3], 0, -1)
@@ -309,29 +281,11 @@ search bbox missed it).
 
 :::{tab-item} NAIP
 
-**The AOI: point-based, buffered small**
-
-NAIP's native resolution goes down to 0.3m — a buffer sized for Planet's
-3-4.8m basemaps would cover a huge pixel count at this resolution, so
-buffer tighter. The same site locations as the Planet example work, just
-with a smaller radius:
-
-```python
-import geopandas as gpd
-
-sites = gpd.read_file("sites.shp")            # point geometries, WGS84, with a site_id column
-
-buffered = sites.to_crs("EPSG:3857")
-buffered["geometry"] = buffered.buffer(50)     # 50m radius -- NAIP is CONUS-only, so check coverage
-buffered = buffered.to_crs("EPSG:4326")
-buffered.to_file("sites_buffered_naip.shp")
-```
-
 **The config**
 
 ```yaml
 aoi:
-  path: sites_buffered_naip.shp
+  path: maricopa_tracts_income.shp
 
 catalog:
   sensor: mpc_naip
@@ -345,9 +299,9 @@ output:
   root: ./output/naip_example
 
 params:
-  uid_column: site_id
-  label_column: null
-  dataset_name: sites_naip
+  uid_column: GEOID
+  label_column: median_income
+  dataset_name: maricopa_tracts_naip
 ```
 
 NAIP-specific pieces:
@@ -369,6 +323,39 @@ NAIP-specific pieces:
   default divisor (257) is tuned for the other sources' `uint16` data and
   would crush NAIP's already-8-bit values to near-black.
 
+**A resolution caveat, and a point-based alternative**
+
+NAIP's native resolution goes down to 0.3m — far finer than the other
+three sources (3-30m). Most of this example's tracts fit comfortably
+under the default `max_composite_mb: 2000` safety cap, but a larger,
+less-dense tract can get big enough in pixel count to trip
+`AOITooLargeError` at this resolution. That's not fatal to the run —
+`pipeline.py` catches it per-AOI, logs a skip, and moves on to the next
+one — but it does mean that tract's chip is simply missing from the
+output.
+
+If you hit that regularly, or if your own data is point locations rather
+than administrative polygons in the first place, buffer points to a
+small radius instead of using the full tract:
+
+```python
+import geopandas as gpd
+
+sites = gpd.read_file("sites.shp")            # point geometries, WGS84, with a site_id column
+
+# Buffer in a metric CRS, then reproject back to WGS84 for geoetl.
+buffered = sites.to_crs("EPSG:3857")
+buffered["geometry"] = buffered.buffer(50)     # 50m radius -- small, given NAIP's 0.3-1m resolution
+buffered = buffered.to_crs("EPSG:4326")
+buffered.to_file("sites_buffered_naip.shp")
+```
+
+Point `aoi.path` at `sites_buffered_naip.shp` and `params.uid_column` at
+`site_id` instead of `GEOID` if you go this route. The config above uses
+the shared tract file as-is, for consistency with the other three
+examples — swap in the buffered version if size is an issue for your
+AOIs.
+
 **Run it**
 
 ```bash
@@ -379,10 +366,11 @@ geoetl run --config naip_example.yml
 
 ```
 ./output/naip_example/
-  chips/<site_id>.tif                   # one 4-band GeoTIFF per site
-  quads/                                # cached composites, reused across runs
+  chips/<GEOID>.tif                      # one 4-band GeoTIFF per tract
+  quads/                                 # cached composites, reused across runs
   aoi_mapping.json
-  sites_naip_coords.json
+  maricopa_tracts_naip_ys.json
+  maricopa_tracts_naip_coords.json
 ```
 
 ```python
@@ -390,7 +378,7 @@ import rioxarray as riox
 import matplotlib.pyplot as plt
 import numpy as np
 
-chip = riox.open_rasterio("./output/naip_example/chips/site_0001.tif")
+chip = riox.open_rasterio("./output/naip_example/chips/04013010101.tif")
 print(chip.shape, chip.dtype, int(chip.min()), int(chip.max()))
 
 rgb = np.moveaxis(chip.values[:3], 0, -1)      # drop the 4th (NIR) band for display
