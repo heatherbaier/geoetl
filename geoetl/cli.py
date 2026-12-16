@@ -19,17 +19,28 @@ app = typer.Typer(help="GeoETL command-line interface")
 _ENV_VAR_RE = re.compile(r"\$\{(\w+)\}")
 
 
-@app.callback()
-def main():
+@app.callback(invoke_without_command=True)
+def main(
+    ctx: typer.Context,
+    config: str = typer.Option(None, "--config", "-c", help="Path to YAML config file"),
+):
     """GeoETL command-line interface.
 
     A Typer app with exactly one command and no callback silently
-    collapses into single-command mode, dropping the subcommand name
-    (so `geoetl run --config ...` breaks with "unexpected extra
-    argument(s) (run)" -- only bare `geoetl --config ...` works). This
-    callback exists purely to opt out of that collapse and keep `run`
-    required, matching every documented usage (README, docs/*.md).
+    collapses into single-command mode, dropping the subcommand name --
+    `geoetl run --config ...` (every documented usage) would otherwise
+    break with "unexpected extra argument(s) (run)", working only as
+    bare `geoetl --config ...`. Existing scripts already rely on that
+    bare form, so this callback supports both: it runs the pipeline
+    itself when no subcommand is given, and defers to `run` (identical
+    behavior) otherwise.
     """
+    if ctx.invoked_subcommand is not None:
+        return
+    if config is None:
+        typer.echo(ctx.get_help())
+        raise typer.Exit()
+    _run_from_config(config)
 
 
 def _expand_env_vars(value):
@@ -48,13 +59,17 @@ def _expand_env_vars(value):
     return value
 
 
-@app.command()
-def run(config: str = typer.Option(..., "--config", "-c", help="Path to YAML config file")):
-    """Run the GeoETL imagery pipeline."""
+def _run_from_config(config):
     with open(config) as f:
         cfg = yaml.safe_load(f)
     cfg = _expand_env_vars(cfg)
     run_pipeline(cfg)
+
+
+@app.command()
+def run(config: str = typer.Option(..., "--config", "-c", help="Path to YAML config file")):
+    """Run the GeoETL imagery pipeline."""
+    _run_from_config(config)
 
 if __name__ == "__main__":
     app()
