@@ -1,13 +1,15 @@
 # Examples
 
-Three end-to-end walkthroughs, one per source geoetl supports today:
+Four end-to-end walkthroughs, one per source geoetl supports today:
 Sentinel-2 and Landsat (both via Microsoft Planetary Computer) against
-Census-tract AOIs with ACS data joined on, and Planet Basemaps against
-point-based AOIs (site locations buffered to small polygons). Each one
-covers the same four steps: build the AOI, write the config, run it, and
-verify the output.
+Census-tract AOIs with ACS data joined on, Planet Basemaps against
+point-based AOIs (site locations buffered to small polygons), and NAIP
+(also via Microsoft Planetary Computer) against the same point-based
+style of AOI, buffered much smaller given NAIP's far finer resolution.
+Each one covers the same four steps: build the AOI, write the config,
+run it, and verify the output.
 
-A tip that applies to all three: don't point a first run at your whole
+A tip that applies to all four: don't point a first run at your whole
 AOI set. Subset to a handful of rows, confirm the config and output look
 right, then scale up:
 
@@ -302,6 +304,102 @@ plt.imshow(rgb)
 A healthy chip is `uint8`, 4 bands, mostly non-zero (an all-zero chip
 usually means the AOI fell outside the mosaic's coverage, or the quad
 search bbox missed it).
+
+:::
+
+:::{tab-item} NAIP
+
+**The AOI: point-based, buffered small**
+
+NAIP's native resolution goes down to 0.3m — a buffer sized for Planet's
+3-4.8m basemaps would cover a huge pixel count at this resolution, so
+buffer tighter. The same site locations as the Planet example work, just
+with a smaller radius:
+
+```python
+import geopandas as gpd
+
+sites = gpd.read_file("sites.shp")            # point geometries, WGS84, with a site_id column
+
+buffered = sites.to_crs("EPSG:3857")
+buffered["geometry"] = buffered.buffer(50)     # 50m radius -- NAIP is CONUS-only, so check coverage
+buffered = buffered.to_crs("EPSG:4326")
+buffered.to_file("sites_buffered_naip.shp")
+```
+
+**The config**
+
+```yaml
+aoi:
+  path: sites_buffered_naip.shp
+
+catalog:
+  sensor: mpc_naip
+  start_date: "2010-01-01"
+  end_date: "2023-12-31"
+
+auth:
+  mpc_api_key: null
+
+output:
+  root: ./output/naip_example
+
+params:
+  uid_column: site_id
+  label_column: null
+  dataset_name: sites_naip
+```
+
+NAIP-specific pieces:
+
+- `catalog.sensor: mpc_naip` — no `cloud_cover_max`, `mask_clouds`, or
+  `bands` here (none apply: aerial imagery has no clouds to mask, and
+  items expose one multi-band asset rather than a per-band list to
+  select from).
+- `start_date`/`end_date` here is deliberately wide (2010-2023), not a
+  single month — NAIP is flown every few years per state, so a realistic
+  window almost always spans several acquisition years at different
+  native resolutions. geoetl picks the single most recent flight
+  covering each AOI automatically and never blends pixels across years.
+  Pin a specific flight instead — e.g. for reproducibility once a dataset
+  is built — with an explicit `catalog.naip_year: 2021`.
+- Output is 4-band `uint8` (R/G/B/NIR) at whatever resolution that
+  flight was captured at — no forced resampling. If you switch
+  `output.format` to `png`, set `output.png_scale_divisor: 1`: the
+  default divisor (257) is tuned for the other sources' `uint16` data and
+  would crush NAIP's already-8-bit values to near-black.
+
+**Run it**
+
+```bash
+geoetl run --config naip_example.yml
+```
+
+**Verify the output**
+
+```
+./output/naip_example/
+  chips/<site_id>.tif                   # one 4-band GeoTIFF per site
+  quads/                                # cached composites, reused across runs
+  aoi_mapping.json
+  sites_naip_coords.json
+```
+
+```python
+import rioxarray as riox
+import matplotlib.pyplot as plt
+import numpy as np
+
+chip = riox.open_rasterio("./output/naip_example/chips/site_0001.tif")
+print(chip.shape, chip.dtype, int(chip.min()), int(chip.max()))
+
+rgb = np.moveaxis(chip.values[:3], 0, -1)      # drop the 4th (NIR) band for display
+plt.imshow(rgb)
+```
+
+A healthy chip is `uint8`, 4 bands, mostly non-zero. An all-zero chip
+usually means the AOI falls outside NAIP's CONUS + HI/PR/VI coverage, or
+outside the `start_date`/`end_date` window entirely.
 
 :::
 

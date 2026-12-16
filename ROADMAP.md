@@ -44,21 +44,32 @@ out to be too optimistic about NAIP for exactly this reason.
       by `pipeline.py`) benefits too. Verified: downloaded a real quad
       from `global_monthly_2023_06_mosaic`, cache-hit via
       `find_local_tiles`, clipped a valid 4-band uint8 chip.
-- [ ] **NAIP** — collection confirmed to exist on MPC (`naip`, CONUS +
-      HI/PR/VI, 2010–2025). **Does not fit the existing
-      `SENSOR_CONFIGS`/`MPCSource` architecture as cheaply as assumed**
-      (correcting the Phase 3 note below): NAIP items expose a single
-      multi-band `image` asset (4-band RGBIR COG) rather than one STAC
-      asset per band like Sentinel-2/Landsat, have no `eo:cloud_cover`
-      property or mask band (aerial imagery, no clouds to mask), and are
-      much higher resolution (as fine as 60cm vs. 10-30m). The
-      per-band-asset-list + cloud-mask-then-median-composite path in
-      `MPCSource._build_composite` doesn't apply as-is. **Addable: yes,
-      but needs real new code** — a distinct compositing path (search +
-      mosaic/merge of whatever NAIP tiles intersect the AOI and time
-      window, no masking step) rather than a new `SENSOR_CONFIGS` entry
-      plugging into the existing one. Scoped as its own task, not a
-      drive-by addition.
+- [x] **NAIP** — standalone `NAIPSource(ImagerySource)` in
+      `geoetl/io/naip.py` (new sensor string `mpc_naip`), deliberately not
+      a subclass of `MPCSource`: NAIP items expose a single multi-band
+      `image` asset (4-band RGBIR COG) with no `eo:cloud_cover`/mask band,
+      so there's no masking or per-pixel time-median to share — it mirrors
+      `MPCSource`'s cached-composite *contract* instead
+      (`find_local_tiles`/`download_tiles_for_geometry`/
+      `clip_to_geometry`, same `AOITooLargeError` safety cap, lower
+      default `max_composite_mb` given NAIP's much finer resolution).
+      Multi-year handling: a realistic date window spans several
+      acquisition cycles at different native resolutions/UTM zones at the
+      same spot (confirmed live: 1.0m in 2015/2017, 0.6m in 2019/2021,
+      0.3m in 2023) — `_select_flight` picks the single most recent
+      flight (by `naip:year`) and merges only its tiles, never blending
+      years/resolutions; an explicit `catalog.naip_year` pins a specific
+      flight for reproducibility. Output: uint8, 4 bands (R/G/B/NIR),
+      passthrough DN, native resolution, no masking/scaling.
+      Found and fixed live: `pystac_client` migrates newer NAIP items'
+      `proj:epsg` (int) property to `proj:code` (e.g. `"EPSG:26912"`) and
+      drops the old key entirely — MPC's raw JSON (and older items) still
+      use `proj:epsg`, so a real search over a wide date window returned a
+      mix of both. `_item_crs` now checks both property names. Verified
+      live against Phoenix, AZ: searched 2010–2023, correctly picked 4
+      tiles from the 2023 flight, built and cached a composite, cache-hit
+      via `find_local_tiles`, clipped a valid 4-band uint8 chip (97.9%
+      non-zero).
 
 ## Phase 1 — Foundations (unlocks everything else safely)
 

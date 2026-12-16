@@ -7,9 +7,10 @@ and no instantiation needed.
 """
 
 from geoetl.io.mpc import MPCSource
+from geoetl.io.naip import NAIPSource
 from geoetl.io.planet import PlanetBasemapSource
 
-CONCRETE_SOURCES = [MPCSource, PlanetBasemapSource]
+CONCRETE_SOURCES = [MPCSource, PlanetBasemapSource, NAIPSource]
 
 # See docs/concepts.md: "both get has_all_tiles, write_chip, and the
 # corrupt-cache check (is_valid_raster) for free from the shared base class
