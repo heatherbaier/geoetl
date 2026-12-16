@@ -532,7 +532,14 @@ class MPCSource(ImagerySource):
         try:
             with riox.open_rasterio(tile_path) as r:
                 tile_bounds = box(*r.rio.bounds())
-            if tile_bounds.intersects(geom):
+                raster_crs = r.rio.crs
+            # Composites are written in a UTM CRS (metres) while geom is
+            # WGS84 (degrees) -- comparing the two directly always fails,
+            # since their coordinate magnitudes don't correspond to the
+            # same ground location. Reproject geom into the raster's CRS
+            # first, same as clip_to_geometry does.
+            geom_in_raster_crs = gpd.GeoSeries([geom], crs="EPSG:4326").to_crs(raster_crs).iloc[0]
+            if tile_bounds.intersects(geom_in_raster_crs):
                 local_tiles.append(tile_path)
         except Exception:
             # Skip a file we can't open as a raster.

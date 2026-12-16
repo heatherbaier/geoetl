@@ -205,6 +205,33 @@ def test_find_local_tiles_finds_the_deterministic_cache_path(mpc_source_factory,
     assert found == [os.path.join(str(tmp_path), expected_name)]
 
 
+def test_find_local_tiles_finds_a_cache_written_in_a_different_crs(
+    mpc_source_factory, tmp_path, make_raster
+):
+    """Regression test: _build_composite writes composites in a UTM CRS
+    (metres), while geom is always WGS84 (degrees). find_local_tiles must
+    reproject before comparing bounds -- comparing raw UTM bounds against a
+    WGS84 geometry directly always fails (the magnitudes don't correspond
+    to the same ground location), so the cache lookup silently never hits
+    and every call falls through to download_tiles_for_geometry's own
+    (redundant but still correct) cache check instead."""
+    source = mpc_source_factory(sensor="sentinel2")
+    # AOI near Phoenix, AZ -- UTM zone 12N (EPSG:32612).
+    geom = box(-112.08, 33.44, -112.06, 33.46)
+    expected_name = source._tile_path(geom)
+    # Real UTM 12N bounds of `geom` above, widened slightly -- a composite
+    # covers the full AOI, not just its exact bbox.
+    make_raster(
+        expected_name,
+        bounds=(399500.0, 3700500.0, 401600.0, 3702900.0),
+        crs="EPSG:32612",
+    )
+
+    found = source.find_local_tiles(geom, str(tmp_path))
+
+    assert found == [os.path.join(str(tmp_path), expected_name)]
+
+
 # ---------------------------------------------------------------------------
 # download_tiles_for_geometry -- the composite cache lifecycle
 # ---------------------------------------------------------------------------
