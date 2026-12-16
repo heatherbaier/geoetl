@@ -1,11 +1,12 @@
 """Tests for PlanetBasemapSource.
 
-Unlike MPCSource, everything network-bound here goes through either
-requests.Session (mockable with `responses`) or urllib.request.urlretrieve
-for the actual quad download (NOT intercepted by `responses` -- it patches
-requests' transport, not urllib -- so that one call is monkeypatched
-directly). merge/clip is real rioxarray/shapely work against tiny synthetic
-tiles, no mocking needed there.
+Everything network-bound here, including the actual quad download, goes
+through requests.Session -- mockable with `responses`. (Quad download used
+to go through urllib.request.urlretrieve, which `responses` can't intercept;
+that was also an undetected bug, since those links need the same Basic auth
+as the rest of the API and urlretrieve sends none -- fixed to route through
+self.session instead.) merge/clip is real rioxarray/shapely work against
+tiny synthetic tiles, no mocking needed there.
 """
 
 import json
@@ -78,69 +79,56 @@ def test_download_returns_empty_list_when_no_quads_found(planet_source, tmp_path
 
 
 @responses.activate
-def test_download_fetches_each_quad_not_already_cached(planet_source, tmp_path, monkeypatch):
+def test_download_fetches_each_quad_not_already_cached(planet_source, tmp_path):
     _mock_mosaic_lookup()
     _mock_quad_search({"q1": "https://fake/q1.tif", "q2": "https://fake/q2.tif"})
-
-    fetched = []
-
-    def fake_urlretrieve(url, filename):
-        fetched.append((url, filename))
-        with open(filename, "wb") as f:
-            f.write(b"fake raster bytes")
-
-    monkeypatch.setattr("geoetl.io.planet.urllib.request.urlretrieve", fake_urlretrieve)
+    responses.add(responses.GET, "https://fake/q1.tif", body=b"fake raster bytes 1", status=200)
+    responses.add(responses.GET, "https://fake/q2.tif", body=b"fake raster bytes 2", status=200)
 
     result = planet_source.download_tiles_for_geometry(box(0, 0, 1, 1), str(tmp_path))
 
     assert len(result) == 2
-    assert len(fetched) == 2
     assert all(os.path.exists(p) for p in result)
+    # Confirms the download actually went through self.session (Basic auth
+    # attached), not an unauthenticated request.
+    download_calls = [c for c in responses.calls if c.request.url in ("https://fake/q1.tif", "https://fake/q2.tif")]
+    assert len(download_calls) == 2
+    assert all(c.request.headers.get("Authorization", "").startswith("Basic ") for c in download_calls)
 
 
 @responses.activate
-def test_download_skips_a_quad_already_validly_cached(planet_source, tmp_path, monkeypatch, make_raster):
+def test_download_skips_a_quad_already_validly_cached(planet_source, tmp_path, make_raster):
     _mock_mosaic_lookup()
     _mock_quad_search({"q1": "https://fake/q1.tif"})
+    # Deliberately no mock registered for the download link itself -- if the
+    # code tried to re-fetch it, `responses` would raise ConnectionError for
+    # the unregistered URL, failing this test.
 
     # Pre-populate the cache with a real, valid raster at the expected path.
     cached_path = os.path.join(str(tmp_path), "q1.tif")
     real_tile = make_raster("elsewhere.tif")
     os.rename(real_tile, cached_path)
 
-    called = []
-    monkeypatch.setattr(
-        "geoetl.io.planet.urllib.request.urlretrieve",
-        lambda url, filename: called.append(filename),
-    )
-
     result = planet_source.download_tiles_for_geometry(box(0, 0, 1, 1), str(tmp_path))
 
-    assert called == []  # never re-fetched
     assert result == [cached_path]
 
 
 @responses.activate
-def test_download_redownloads_a_truncated_cached_quad(planet_source, tmp_path, monkeypatch):
+def test_download_redownloads_a_truncated_cached_quad(planet_source, tmp_path):
     _mock_mosaic_lookup()
     _mock_quad_search({"q1": "https://fake/q1.tif"})
+    responses.add(responses.GET, "https://fake/q1.tif", body=b"a full replacement download", status=200)
 
     cached_path = os.path.join(str(tmp_path), "q1.tif")
     with open(cached_path, "wb") as f:
         f.write(b"truncated, not a real tiff")  # left behind by an interrupted download
 
-    fetched = []
-
-    def fake_urlretrieve(url, filename):
-        fetched.append(filename)
-        with open(filename, "wb") as f:
-            f.write(b"a full replacement download")
-
-    monkeypatch.setattr("geoetl.io.planet.urllib.request.urlretrieve", fake_urlretrieve)
-
     planet_source.download_tiles_for_geometry(box(0, 0, 1, 1), str(tmp_path))
 
-    assert fetched == [cached_path]  # discarded and re-fetched, not left as permanently broken
+    with open(cached_path, "rb") as f:
+        # discarded and re-fetched, not left as permanently broken
+        assert f.read() == b"a full replacement download"
 
 
 # ---------------------------------------------------------------------------
@@ -198,18 +186,16 @@ def test_clip_merges_two_overlapping_quads(planet_source, tmp_path, make_raster)
 
 
 @responses.activate
-def test_clip_downloads_when_nothing_is_cached_locally(planet_source, tmp_path, monkeypatch, make_raster):
+def test_clip_downloads_when_nothing_is_cached_locally(planet_source, tmp_path, make_raster):
     _mock_mosaic_lookup()
     _mock_quad_search({"q1": "https://fake/q1.tif"})
 
     tile_source = make_raster(
         "built_elsewhere.tif", bounds=(-500, -500, 500, 500), shape=(1, 10, 10), crs="EPSG:3857", fill=42
     )
-
-    def fake_urlretrieve(url, filename):
-        os.replace(tile_source, filename)
-
-    monkeypatch.setattr("geoetl.io.planet.urllib.request.urlretrieve", fake_urlretrieve)
+    with open(tile_source, "rb") as f:
+        tile_bytes = f.read()
+    responses.add(responses.GET, "https://fake/q1.tif", body=tile_bytes, status=200)
 
     out_path = tmp_path / "chip.tif"
     planet_source.clip_to_geometry(AOI_NEAR_ORIGIN, str(out_path), str(tmp_path))

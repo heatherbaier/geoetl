@@ -12,6 +12,7 @@ import os
 from abc import ABC, abstractmethod
 from typing import List
 
+import geopandas as gpd
 import numpy as np
 import rioxarray as riox
 from shapely.geometry import box
@@ -90,14 +91,26 @@ class ImagerySource(ABC):
     # file up directly instead and skip this scan entirely.
 
     def has_all_tiles(self, local_tiles: List[str], geom) -> bool:
-        """True iff the union of local_tiles fully covers geom."""
+        """True iff the union of local_tiles fully covers geom.
+
+        geom is always WGS84 (it comes straight from the AOI shapefile via
+        pipeline.py's row.geometry), but cached tiles are typically written
+        in a projected CRS (UTM metres for MPC composites, Web Mercator for
+        Planet quads) -- so each tile's bounds must be reprojected into
+        WGS84 before comparing, not compared against geom's raw lon/lat
+        bounds as-is.
+        """
         if not local_tiles:
             return False
         try:
             tile_bounds = []
             for tile_path in local_tiles:
                 with riox.open_rasterio(tile_path) as r:
-                    tile_bounds.append(box(*r.rio.bounds()))
+                    bounds = box(*r.rio.bounds())
+                    crs = r.rio.crs
+                if crs is not None and str(crs) != "EPSG:4326":
+                    bounds = gpd.GeoSeries([bounds], crs=crs).to_crs("EPSG:4326").iloc[0]
+                tile_bounds.append(bounds)
             merged = unary_union(tile_bounds)
             return merged.contains(geom)
         except Exception as e:
@@ -106,7 +119,12 @@ class ImagerySource(ABC):
 
     @staticmethod
     def scan_local_tiles(quads_dir: str, geom) -> List[str]:
-        """Return every .tif in quads_dir whose bounds intersect geom."""
+        """Return every .tif in quads_dir whose bounds intersect geom.
+
+        See has_all_tiles' docstring -- geom is WGS84, so each tile's bounds
+        must be reprojected from its own (typically projected) CRS into
+        WGS84 before the intersects() check, not compared raw.
+        """
         local_tiles: List[str] = []
         if not os.path.isdir(quads_dir):
             return local_tiles
@@ -118,6 +136,9 @@ class ImagerySource(ABC):
             try:
                 with riox.open_rasterio(tile_path) as r:
                     tile_bounds = box(*r.rio.bounds())
+                    crs = r.rio.crs
+                if crs is not None and str(crs) != "EPSG:4326":
+                    tile_bounds = gpd.GeoSeries([tile_bounds], crs=crs).to_crs("EPSG:4326").iloc[0]
                 if tile_bounds.intersects(geom):
                     local_tiles.append(tile_path)
             except Exception:

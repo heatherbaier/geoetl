@@ -63,6 +63,20 @@ def test_scan_local_tiles_skips_unreadable_tif(make_raster, tmp_path):
     assert all("corrupt" not in f for f in found)
 
 
+def test_scan_local_tiles_reprojects_tiles_in_a_different_crs_before_comparing(make_raster, tmp_path):
+    """Regression test: Planet quads are written in Web Mercator (EPSG:3857)
+    while geom (from the AOI shapefile) is always WGS84 -- comparing raw
+    bounds across CRSs always fails, since their coordinate magnitudes don't
+    correspond to the same ground location. (0, 0) is the same point in both
+    CRSs, so a tile centered there in EPSG:3857 metres must still be found
+    for a small WGS84-degrees AOI centered there too."""
+    tile = make_raster("quad.tif", bounds=(-500, -500, 500, 500), crs="EPSG:3857")
+
+    found = ImagerySource.scan_local_tiles(str(tmp_path), box(-0.001, -0.001, 0.001, 0.001))
+
+    assert found == [tile]
+
+
 # ---------------------------------------------------------------------------
 # has_all_tiles
 # ---------------------------------------------------------------------------
@@ -82,6 +96,15 @@ def test_has_all_tiles_false_when_tile_only_partially_covers_geom(concrete_sourc
     source = concrete_source()
     tile = make_raster("partial.tif", bounds=(0, 0, 1, 1))
     assert source.has_all_tiles([tile], box(0.5, 0.5, 5, 5)) is False
+
+
+def test_has_all_tiles_reprojects_tiles_in_a_different_crs_before_comparing(concrete_source, make_raster):
+    """Same CRS-mismatch regression as scan_local_tiles above, for the
+    coverage check: a Web Mercator tile must still be recognized as fully
+    covering a small WGS84 AOI at the same real-world location."""
+    source = concrete_source()
+    tile = make_raster("quad.tif", bounds=(-500, -500, 500, 500), crs="EPSG:3857")
+    assert source.has_all_tiles([tile], box(-0.001, -0.001, 0.001, 0.001)) is True
 
 
 # ---------------------------------------------------------------------------
