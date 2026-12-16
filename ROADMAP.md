@@ -15,23 +15,35 @@ time available. Addability checked against the *live* MPC STAC API
 reading the code -- see the "Not GEE" line below in Phase 3, which turned
 out to be too optimistic about NAIP for exactly this reason.
 
-- [ ] **Sentinel-2** (`mpc_sentinel2`) — code already matches the live API
-      (confirmed: `sentinel-2-l2a` collection, `B04`/`B03`/`B02`/`SCL`
-      assets all present as `mpc.py`'s `SENSOR_CONFIGS` expects). Never
-      actually run end-to-end against real data, though (only mocked/unit
-      tests exist — `_mask_and_scale_s2` and the median-composite assembly
-      have zero coverage, per `TESTING_PLAN.md`). **Addable: yes, lowest
-      risk — needs a live smoke test, not new code.**
-- [ ] **Landsat** (`mpc_landsat8`/`mpc_landsat5`) — same story: confirmed
-      `landsat-c2-l2` collection still has `blue`/`green`/`red`/`nir08`/
-      `swir16`/`swir22`/`coastal`/`qa_pixel` assets matching
-      `SENSOR_CONFIGS`. **Addable: yes, same caveat — live smoke test,
-      not new code.**
-- [ ] **Planet Basemaps** (`planet`) — already implemented
-      (`PlanetBasemapSource`), and you've used Planet's API with your own
-      key successfully before. **Addable: yes, already working** — lowest
-      risk of the four, mainly a matter of confirming the current key/
-      mosaic name still resolves.
+- [x] **Sentinel-2** (`mpc_sentinel2`) — **confirmed working end-to-end**
+      against live data (Phoenix, AZ AOI, June 2023): 40 items found,
+      composite built, chip clipped correctly (3 bands, uint16, 98%
+      non-zero, sane reflectance range). Along the way, fixed a real bug
+      in `MPCSource.find_local_tiles`: it compared cached-composite
+      bounds (UTM metres) directly against the AOI geometry (WGS84
+      degrees) with no reprojection, so the cache lookup silently never
+      hit. Added a regression test with a tile in a different CRS (the
+      existing test's fixture happened to use WGS84 for both sides,
+      masking the bug).
+- [x] **Landsat** (`mpc_landsat8`/`mpc_landsat5`) — **confirmed working
+      end-to-end** against live data, same AOI/month: 4 items found,
+      composite built, chip clipped correctly (6 bands, uint16, 97%
+      non-zero). Covered by the same `find_local_tiles` fix above.
+- [x] **Planet Basemaps** (`planet`) — **confirmed working end-to-end**
+      against the real Planet API with a live key, after fixing two real
+      bugs this surfaced: (1) `download_tiles_for_geometry` fetched quad
+      download links with `urllib.request.urlretrieve`, which sends no
+      auth header — confirmed live that those links need the same Basic
+      auth as the rest of the API, so every quad download was silently
+      failing; switched to the already-authenticated `requests.Session`.
+      (2) `ImagerySource.has_all_tiles`/`scan_local_tiles` (shared by
+      every source) had the same CRS-comparison bug as Sentinel-2/Landsat
+      above — Planet quads are Web Mercator, geom is WGS84 — so
+      `find_local_tiles` never found an already-downloaded quad. Fixed in
+      the base class, so MPC's `has_all_tiles` resumability check (used
+      by `pipeline.py`) benefits too. Verified: downloaded a real quad
+      from `global_monthly_2023_06_mosaic`, cache-hit via
+      `find_local_tiles`, clipped a valid 4-band uint8 chip.
 - [ ] **NAIP** — collection confirmed to exist on MPC (`naip`, CONUS +
       HI/PR/VI, 2010–2025). **Does not fit the existing
       `SENSOR_CONFIGS`/`MPCSource` architecture as cheaply as assumed**
